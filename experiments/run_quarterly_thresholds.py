@@ -25,9 +25,9 @@ def select_cutoff(past, column):
     return min(range(1, 100), key=loss) / 100
 
 
-def compare(frame):
+def compare(frame, model_columns=("p_T0", "p_T24")):
     quarters = [f"2024Q{i}" for i in range(1, 5)]
-    probabilities = frame[["p_T0", "p_T24"]]
+    probabilities = frame[list(model_columns)]
     if (set(frame.quarter) != set(quarters) or frame.duplicated(["video_id", "event_id"]).any()
             or not frame.long_label_48h.isin([0, 1]).all()
             or not ((probabilities >= 0) & (probabilities <= 1)).all().all()
@@ -42,7 +42,7 @@ def compare(frame):
             raise ValueError("Earlier labels require more follow-up")
         n1 = int(future.long_label_48h.sum())
         n0 = len(future) - n1
-        for model in ["p_T0", "p_T24"]:
+        for model in model_columns:
             tuned = select_cutoff(past, model)
             for rule, cutoff in [("fixed", .5), ("tuned", tuned)]:
                 fp, fn = counts(future, model, cutoff)

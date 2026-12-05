@@ -1,4 +1,4 @@
-"""Repository-local entry point: python experiments/run_baseline.py"""
+"""첫 실험 실행 파일. 학습·검증·시험의 실제 순서는 trendit_lab/experiment.py의 run에서 읽을 수 있다."""
 
 import argparse
 import sys

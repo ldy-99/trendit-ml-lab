@@ -1,4 +1,4 @@
-"""Rolling quarterly comparison of logistic regression and random forest at T0."""
+"""진입 시점 정보만으로 로지스틱 회귀와 랜덤포레스트를 분기마다 다시 학습한다."""
 import sys
 import tomllib
 from datetime import datetime, timezone
@@ -26,6 +26,7 @@ def main():
     for quarter in pd.period_range("2024Q1", "2024Q4", freq="Q"):
         fold = dict(config, validation_start=str(quarter.start_time),
                     test_start=str((quarter + 1).start_time))
+        # 진입 순간에 사용할 모델이므로 24시간 전에 끝난 이벤트도 포함한다.
         splits, _ = split_events(events, fold)
         train, valid = splits["train"], splits["validation"]
         pred = valid[KEY + ["T0", TARGET]].copy()
@@ -37,6 +38,7 @@ def main():
             pred[name] = positive_probability(model, valid[features])
         predictions.append(pred)
     frame = pd.concat(predictions)
+    # 먼저 각 분기의 미지 데이터를 예측하고, 그 예측들을 모은 뒤 과거 분기로만 임계값을 고른다.
     results = compare(frame, names)
     out = ROOT / "reports/runs" / datetime.now(timezone.utc).strftime("t0_models_%Y%m%dT%H%M%S%fZ")
     out.mkdir(parents=True)

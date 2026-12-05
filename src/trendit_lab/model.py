@@ -17,6 +17,7 @@ GROWTH_24H = "view_growth_24h_log"
 
 
 def _pipeline(estimator, numeric, categorical):
+    # 학습할 때 수치 열의 평균·표준편차와 카테고리별 열을 정한다. 예측할 때는 같은 변환을 적용한다.
     prep = ColumnTransformer([
         ("numeric", StandardScaler(), numeric),
         ("category", OneHotEncoder(handle_unknown="ignore", sparse_output=False), categorical),
@@ -27,7 +28,7 @@ def _pipeline(estimator, numeric, categorical):
 def build_forest(config, *, include_24h_growth=False):
     numeric, categorical = config["numeric_features"], config["categorical_features"]
     validate_features(numeric, categorical)
-    # The T0 allowlist stays in force. Only the explicit 24h arm adds this feature.
+    # 진입 때는 하루 뒤 조회수를 알 수 없다. 24시간 뒤에 예측하는 모델에만 성장량을 추가한다.
     if include_24h_growth:
         numeric = [*numeric, GROWTH_24H]
     forest = RandomForestClassifier(**config["forest"], random_state=config["seed"])
@@ -49,6 +50,8 @@ def build_models(config):
 
 
 def evaluate(y, probability, threshold):
+    # 예측 확률이 0.43이면 임계값 0.5에서 판정은 0이다. 정확도·혼동행렬에는 이 판정을,
+    # 순위를 평가하는 ROC AUC와 확률 오차를 평가하는 로그 손실에는 원래 확률을 넘긴다.
     prediction = (probability >= threshold).astype(int)
     return {
         "accuracy": float(accuracy_score(y, prediction)),

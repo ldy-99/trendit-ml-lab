@@ -8,7 +8,7 @@ from trendit_lab.model import build_models, evaluate, positive_probability
 
 
 def test_pipeline_fits_statistics_only_on_training_and_ignores_extra_columns():
-    config = tomllib.loads((Path(__file__).resolve().parents[1] / "configs/baseline.toml").read_text())
+    config = tomllib.loads((Path(__file__).resolve().parents[1] / "configs/baseline.toml").read_text(encoding="utf-8"))
     config["numeric_features"] = ["T0_view_log"]
     train = pd.DataFrame({"T0_view_log": [1., 2., 3., 4.], "category_group": ["A", "B", "A", "B"],
                           "trending_duration_h": [6., 60., 6., 60.]})

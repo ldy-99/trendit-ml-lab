@@ -33,6 +33,7 @@ def git_info(root):
 
 
 def build_manifest(root, config_path, config):
+    # 파일 지문을 저장해 나중에 점수가 달라졌을 때 데이터·코드·설정 중 무엇이 바뀌었는지 확인한다.
     tracked_inputs = sorted((root / "data").glob("*.parquet"))
     sources = sorted((root / "src").rglob("*.py")) + sorted((root / "experiments").glob("*.py"))
     sources += sorted((root / "tests").glob("*.py"))
@@ -125,6 +126,7 @@ def run(root: Path, config_path: Path, output: Path):
         metrics["validation"][name] = evaluate(valid[TARGET], probability, config["threshold"])
         valid_predictions[f"p_{name}"] = probability
 
+    # 검증 점수로 선택을 끝낸다. 아래 시험 점수는 이미 고른 모델이 다음 기간에도 통하는지 보는 값이다.
     selected = max(models, key=lambda name: metrics["validation"][name][config["selection_metric"]])
     metrics["selected_model"] = selected
     metrics["threshold"] = config["threshold"]

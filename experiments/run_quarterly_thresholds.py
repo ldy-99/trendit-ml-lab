@@ -1,4 +1,4 @@
-"""Choose cutoffs on earlier quarters and score the following quarter."""
+"""과거 분기의 예측 확률로 임계값을 고르고, 바로 다음 분기에 적용해 평가한다."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -9,6 +9,7 @@ import pandas as pd
 def counts(frame, column, cutoff):
     positive = frame.long_label_48h.eq(1)
     predicted = frame[column].ge(cutoff)
+    # 여기서 양성은 48시간 이상 지속했다는 뜻이다. FP는 잘못 고른 건수, FN은 놓친 건수다.
     fp = int((predicted & ~positive).sum())
     fn = int((~predicted & positive).sum())
     return fp, fn
@@ -17,9 +18,11 @@ def counts(frame, column, cutoff):
 def select_cutoff(past, column):
     n1 = int(past.long_label_48h.sum())
     n0 = len(past) - n1
-    # Minimizing FP/n0 + FN/n1 maximizes balanced accuracy.
+    # 균형 정확도 = 1 - (FP/n0 + FN/n1)/2. 분모 n0*n1은 모든 후보에서 같으므로
+    # FP*n1 + FN*n0가 가장 작은 후보를 찾으면 된다. 정수 비교라 동점도 정확히 판별한다.
     def loss(percent):
         fp, fn = counts(past, column, percent / 100)
+        # 튜플은 왼쪽부터 비교한다. 동점이면 0.5에 가까운 값, 거리까지 같으면 작은 값을 고른다.
         return fp * n1 + fn * n0, abs(percent - 50), percent
 
     return min(range(1, 100), key=loss) / 100
@@ -35,6 +38,7 @@ def compare(frame, model_columns=("p_T0", "p_T24")):
             or frame.groupby("quarter").long_label_48h.nunique().min() != 2):
         raise ValueError("Invalid quarterly predictions")
     rows = []
+    # 1분기는 첫 기준을 정하는 자료다. 3분기를 평가할 때는 1~2분기를 합쳐 기준을 고른다.
     for quarter in quarters[1:]:
         past = frame.loc[frame.quarter < quarter]
         future = frame.loc[frame.quarter == quarter]

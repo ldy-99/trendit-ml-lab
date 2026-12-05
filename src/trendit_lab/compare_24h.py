@@ -16,6 +16,7 @@ from .split import split_events
 def select_comparison_rows(events, config):
     # 전체 데이터에서 먼저 분할해야 기존 시간 경계와 이전 기간 영상 규칙을 유지한다.
     splits, assignments = split_events(events, config)
+    # 실제 사용한 스냅샷이 정확히 하루 뒤인지 대조한다. 더 늦은 조회수를 쓰면 미래 정보가 섞인다.
     exact_time = events.actual_time_at_24h.eq(events.T0 + pd.Timedelta(hours=24))
     require(events.has_exact_24h_snapshot.eq(exact_time).all(), "24h snapshot timestamp mismatch")
     require(events.loc[exact_time, "has_24h_observation"].eq(True).all(),
@@ -99,8 +100,8 @@ def run_comparison(root: Path, config_path: Path, output: Path):
     print(f"Fitting both forests on {len(train):,} shared training events", flush=True)
     t0 = build_forest(config).fit(train[t0_features], train[TARGET])
 
-    # sqrt(max features) can change when the encoded width moves from 15 to 16.
-    # Match the actual T0 candidate count so the extra input is the comparison variable.
+    # 기본 설정은 각 분기에서 살펴볼 열 개수를 전체 열 수의 제곱근에서 소수점을 버려 정한다.
+    # 열이 15→16개가 되면 후보도 3→4개가 된다. 성장량 추가 효과를 비교하려고 후보 수를 맞춘다.
     effective_max_features = t0.named_steps["model"].estimators_[0].max_features_
     h24 = build_forest(config, include_24h_growth=True)
     h24.set_params(model__max_features=effective_max_features)

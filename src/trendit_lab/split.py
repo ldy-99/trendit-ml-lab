@@ -14,6 +14,7 @@ def split_events(events, config):
     require(config["label_horizon_hours"] == 48, "This experiment only supports the 48h target")
     require(config["observation_buffer_hours"] >= 6, "At least one 6h observation buffer is required")
     delay = pd.Timedelta(hours=48 + config["observation_buffer_hours"])
+    # period는 진입 날짜로 정한 기간이고, split은 제외 규칙까지 거친 실제 학습·평가 소속이다.
     assignment = events[KEY + ["T0"]].copy()
     assignment["period"] = "train"
     assignment.loc[events.T0 >= valid_start, "period"] = "validation"
@@ -26,6 +27,8 @@ def split_events(events, config):
         in_period = assignment.period.eq(name)
         # 데이터 첫 스냅샷 영상은 진짜 최초 진입을 관측하지 못했을 수 있다.
         left_censored = in_period & events.T0.eq(observation_start)
+        # 12월 31일에 진입한 영상은 1월 1일 학습 시점에 48시간 뒤 정답이 아직 없을 수 있다.
+        # 경계까지 54시간 이하로 남으면 정답 값과 무관하게 제외한다(기본 설정 기준).
         immature = in_period & ((events.T0 + delay) >= end)
         repeated = in_period & events.video_id.isin(seen_videos)
         assignment.loc[left_censored, "reason"] = "initial_snapshot"

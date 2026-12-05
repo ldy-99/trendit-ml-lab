@@ -1,4 +1,4 @@
-"""Repository-local entry point for the paired T0 versus T0+24h experiment."""
+"""같은 이벤트에 두 모델을 적용하는 실험. compare_24h.py에서 공통 행 선택과 학습 과정을 확인한다."""
 
 import argparse
 import sys

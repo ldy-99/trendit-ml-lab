@@ -3,6 +3,7 @@
 import numpy as np
 import pandas as pd
 
+# 같은 영상도 재진입할 수 있다. 두 열을 함께 써야 한 번의 관측 구간을 식별한다.
 KEY = ["video_id", "event_id"]
 TARGET = "long_label_48h"
 NUMERIC_FEATURES = [
@@ -35,12 +36,14 @@ def prior_saturation(events):
     """
     frame = events.assign(day=events.T0.dt.normalize())
     counts = frame.groupby(["day", "category_group"]).size()
+    # 이벤트가 없던 날도 0건으로 채워야 아래의 30행이 실제 달력의 30일과 일치한다.
     index = pd.MultiIndex.from_product(
         [pd.date_range(frame.day.min(), frame.day.max()),
          sorted(frame.category_group.unique())], names=["day", "category_group"])
     daily = counts.reindex(index, fill_value=0).rename("count").reset_index()
     daily = daily.sort_values(["category_group", "day"])
     grouped = daily.groupby("category_group")["count"]
+    # 당일 집계에는 아직 진입하지 않은 영상도 들어갈 수 있어 하루 뒤로 밀고 평균을 낸다.
     mean = grouped.transform(lambda s: s.shift(1).rolling(30, min_periods=1).mean())
     maximum = grouped.transform(lambda s: s.shift(1).rolling(30, min_periods=1).max())
     daily["recomputed"] = (mean / maximum.replace(0, np.nan)).clip(0, 1).fillna(0)
@@ -62,6 +65,7 @@ def validate_events(events):
         require(pd.api.types.is_datetime64_any_dtype(events[col]), f"Invalid datetime: {col}")
         require(events[col].dt.tz is None, f"Expected naive KST: {col}")
     require((events.T_end >= events.T0).all(), "T_end precedes T0")
+    # 처음과 마지막 관측 시각으로 답을 검산한다. 한 번만 관측되면 시간 차이는 0이고 보정값은 6이다.
     span = (events.T_end - events.T0).dt.total_seconds() / 3600
     require(np.allclose(span, events.trending_duration_h_raw), "Raw duration mismatch")
     require(np.allclose(span.clip(lower=6), events.trending_duration_h), "6h duration rule mismatch")
@@ -110,6 +114,7 @@ def load_events(data_dir):
     observed = events.T_end >= events.T0 + pd.Timedelta(hours=24)
     require((events.has_24h_observation == observed).all(), "24h observation flag mismatch")
     require(events.view_growth_24h.notna().equals(observed), "24h missingness mismatch")
+    # 24시간까지 관측되지 않은 경우의 결측은 조회수가 0만큼 늘었다는 뜻과 다르다.
     expected_growth = (events.view_at_24h.astype(float) - events.T0_view).clip(lower=0)
     require(np.allclose(events.loc[observed, "view_growth_24h"], expected_growth[observed]),
             "24h growth formula mismatch")

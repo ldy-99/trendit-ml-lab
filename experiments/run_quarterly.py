@@ -21,6 +21,7 @@ def main():
     events = load_events(ROOT / "data")
     features = config["numeric_features"] + config["categorical_features"]
     rows, predictions = [], []
+    # 예를 들어 2분기를 평가할 때는 4월 1일 전까지 학습 자료를 늘리고, 4~6월 이벤트로 평가한다.
     for quarter in pd.period_range("2024Q1", "2024Q4", freq="Q"):
         start, end = quarter.start_time, (quarter + 1).start_time
         fold = dict(config, validation_start=str(start), test_start=str(end))
@@ -29,6 +30,7 @@ def main():
         assert train.T0.max() + pd.Timedelta(hours=54) < start
         assert valid.T0.min() >= start and valid.T0.max() + pd.Timedelta(hours=54) < end
         assert not set(train.video_id).intersection(valid.video_id)
+        # 한 행에 두 확률을 나란히 저장해야 같은 이벤트에서 판정이 어떻게 달라졌는지 비교할 수 있다.
         pred = valid[KEY + ["T0", TARGET]].copy()
         pred["quarter"] = str(quarter)
         t0 = build_forest(config).fit(train[features], train[TARGET])

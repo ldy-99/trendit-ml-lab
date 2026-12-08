@@ -9,6 +9,8 @@
 
 ## 처음 읽는 순서
 
+실험 전체의 결론과 적용 범위는 [48시간 지속 예측 검증 요약](reports/validation_summary.md)에서 확인할 수 있습니다.
+
 1. [데이터 설명](data/README.md): 한 행과 정답이 무엇인지 이해합니다.
 2. [실험 따라가기](experiments/README.md): 분할 → 전처리 → 학습 → 평가 흐름을 읽습니다.
 3. [첫 실험 결과](reports/baseline_v1.md): Dummy 대비 개선과 한계를 확인합니다.

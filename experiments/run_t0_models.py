@@ -6,6 +6,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
+from sklearn.base import clone
+from sklearn.neural_network import MLPClassifier
+from threadpoolctl import threadpool_limits
 
 from run_quarterly_thresholds import compare
 
@@ -19,21 +22,38 @@ from trendit_lab.split import split_events
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--challenger", choices=("logistic", "xgboost"), default="logistic",
+    parser.add_argument("--challenger", choices=("logistic", "xgboost", "mlp"), default="logistic",
                         help="랜덤포레스트와 같은 이벤트로 비교할 모델")
+    parser.add_argument("--seed", type=int, help="설정 파일의 난수 시드만 바꿔 실험을 반복한다.")
+    parser.add_argument("--without-entry-rank", action="store_true",
+                        help="XGBoost에서 진입 순위만 제외하고 다시 학습한다.")
     args = parser.parse_args()
     path = ROOT / "configs/baseline.toml"
     config = tomllib.loads(path.read_text(encoding="utf8"))
+    if args.without_entry_rank:
+        if args.challenger != "xgboost":
+            parser.error("--without-entry-rank 옵션은 --challenger xgboost와 함께 사용한다.")
+        # 입력 열만 줄인다. 영상 선정과 분기 경계는 기존 실험과 같다.
+        config["numeric_features"].remove("entry_rank_log")
+    if args.seed is not None:
+        config["seed"] = args.seed
     events = load_events(ROOT / "data")
     features = config["numeric_features"] + config["categorical_features"]
     predictions = []
     names = (args.challenger, "random_forest")
-    if args.challenger == "xgboost":
+    if args.without_entry_rank:
+        names = ("xgboost",)
+    if args.challenger in ("xgboost", "mlp"):
         from xgboost import XGBClassifier
         # 분기 점수를 보기 전에 정한 설정이다. 평가 분기를 보며 트리 수를 고르지 않는다.
         config["xgboost"] = dict(n_estimators=200, max_depth=4, learning_rate=0.05,
                                  objective="binary:logistic", tree_method="hist",
                                  device="cpu", n_jobs=1, random_state=config["seed"])
+    if args.challenger == "mlp":
+        names = ("random_forest", "xgboost", "mlp")
+        config["mlp"] = dict(hidden_layer_sizes=(64, 32), activation="relu", solver="adam",
+                             batch_size=128, learning_rate_init=0.001, random_state=config["seed"])
+        config["mlp_epochs"] = 40
     for quarter in pd.period_range("2024Q1", "2024Q4", freq="Q"):
         fold = dict(config, validation_start=str(quarter.start_time),
                     test_start=str((quarter + 1).start_time))
@@ -44,10 +64,20 @@ def main():
         pred["quarter"] = str(quarter)
         pred["training_rows"] = len(train)
         models = build_models(config)
-        if args.challenger == "xgboost":
+        if args.challenger in ("xgboost", "mlp"):
             # 별도의 파이프라인에서 마지막 분류기만 바꿔 두 모델에 같은 전처리 규칙을 적용한다.
             models["xgboost"] = models.pop("logistic").set_params(model=XGBClassifier(**config["xgboost"]))
-        for name in names:
+        if args.challenger == "mlp":
+            # 평가 분기의 정답으로 학습 횟수를 고르지 않도록 40회로 미리 고정한다.
+            prep = clone(models["random_forest"].named_steps["preprocess"])
+            train_x = prep.fit_transform(train[features])
+            valid_x = prep.transform(valid[features])
+            network = MLPClassifier(**config["mlp"])
+            with threadpool_limits(limits=1, user_api="blas"):
+                for _ in range(config["mlp_epochs"]):
+                    network.partial_fit(train_x, train[TARGET], classes=[0, 1])
+                pred["mlp"] = positive_probability(network, valid_x)
+        for name in (name for name in names if name != "mlp"):
             model = models[name].fit(train[features], train[TARGET])
             pred[name] = positive_probability(model, valid[features])
         predictions.append(pred)
@@ -55,6 +85,10 @@ def main():
     # 먼저 각 분기의 미지 데이터를 예측하고, 그 예측들을 모은 뒤 과거 분기로만 임계값을 고른다.
     results = compare(frame, names)
     prefix = "t0_xgboost" if args.challenger == "xgboost" else "t0_models"
+    if args.challenger == "mlp":
+        prefix = "t0_mlp"
+    if args.without_entry_rank:
+        prefix = "t0_without_entry_rank"
     out = ROOT / "reports/runs" / datetime.now(timezone.utc).strftime(prefix + "_%Y%m%dT%H%M%S%fZ")
     out.mkdir(parents=True)
     frame.to_csv(out / "predictions.csv", index=False)

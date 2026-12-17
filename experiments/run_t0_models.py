@@ -1,4 +1,4 @@
-"""진입 시점 정보로 랜덤포레스트와 비교 모델을 분기마다 다시 학습한다."""
+"""진입 시점 정보로 분기마다 모델을 다시 학습해 모델과 입력 특성을 비교한다."""
 import argparse
 import sys
 import tomllib
@@ -8,6 +8,8 @@ from pathlib import Path
 import pandas as pd
 from sklearn.base import clone
 from sklearn.neural_network import MLPClassifier
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 from threadpoolctl import threadpool_limits
 
 from run_quarterly_thresholds import compare
@@ -25,15 +27,22 @@ def main():
     parser.add_argument("--challenger", choices=("logistic", "xgboost", "mlp"), default="logistic",
                         help="랜덤포레스트와 같은 이벤트로 비교할 모델")
     parser.add_argument("--seed", type=int, help="설정 파일의 난수 시드만 바꿔 실험을 반복한다.")
-    parser.add_argument("--without-entry-rank", action="store_true",
-                        help="XGBoost에서 진입 순위만 제외하고 다시 학습한다.")
+    rank = parser.add_mutually_exclusive_group()
+    rank.add_argument("--without-entry-rank", action="store_true",
+                      help="XGBoost에서 진입 순위만 제외하고 다시 학습한다.")
+    rank.add_argument("--entry-rank-only", action="store_true",
+                      help="진입 순위 하나만 사용해 XGBoost를 학습한다.")
     args = parser.parse_args()
+    rank_experiment = args.without_entry_rank or args.entry_rank_only
+    if rank_experiment and args.challenger != "xgboost":
+        parser.error("진입 순위 실험에는 --challenger xgboost가 필요하다.")
     path = ROOT / "configs/baseline.toml"
     config = tomllib.loads(path.read_text(encoding="utf8"))
-    if args.without_entry_rank:
-        if args.challenger != "xgboost":
-            parser.error("--without-entry-rank 옵션은 --challenger xgboost와 함께 사용한다.")
-        # 입력 열만 줄인다. 영상 선정과 분기 경계는 기존 실험과 같다.
+    # 입력 열만 줄인다. 영상 선정과 분기 경계는 기존 실험과 같다.
+    if args.entry_rank_only:
+        config["numeric_features"] = ["entry_rank_log"]
+        config["categorical_features"] = []
+    elif args.without_entry_rank:
         config["numeric_features"].remove("entry_rank_log")
     if args.seed is not None:
         config["seed"] = args.seed
@@ -41,7 +50,7 @@ def main():
     features = config["numeric_features"] + config["categorical_features"]
     predictions = []
     names = (args.challenger, "random_forest")
-    if args.without_entry_rank:
+    if rank_experiment:
         names = ("xgboost",)
     if args.challenger in ("xgboost", "mlp"):
         from xgboost import XGBClassifier
@@ -63,10 +72,14 @@ def main():
         pred = valid[KEY + ["T0", TARGET]].copy()
         pred["quarter"] = str(quarter)
         pred["training_rows"] = len(train)
-        models = build_models(config)
-        if args.challenger in ("xgboost", "mlp"):
-            # 별도의 파이프라인에서 마지막 분류기만 바꿔 두 모델에 같은 전처리 규칙을 적용한다.
-            models["xgboost"] = models.pop("logistic").set_params(model=XGBClassifier(**config["xgboost"]))
+        if args.entry_rank_only:
+            # 순위 하나만 있으므로 전체 모델의 수치 열과 같은 표준화만 학습한다.
+            models = {"xgboost": make_pipeline(StandardScaler(), XGBClassifier(**config["xgboost"]))}
+        else:
+            models = build_models(config)
+            if args.challenger in ("xgboost", "mlp"):
+                # 전처리 규칙은 공유하고 마지막 분류기만 교체한다.
+                models["xgboost"] = models.pop("logistic").set_params(model=XGBClassifier(**config["xgboost"]))
         if args.challenger == "mlp":
             # 평가 분기의 정답으로 학습 횟수를 고르지 않도록 40회로 미리 고정한다.
             prep = clone(models["random_forest"].named_steps["preprocess"])
@@ -89,6 +102,8 @@ def main():
         prefix = "t0_mlp"
     if args.without_entry_rank:
         prefix = "t0_without_entry_rank"
+    elif args.entry_rank_only:
+        prefix = "t0_entry_rank_only"
     out = ROOT / "reports/runs" / datetime.now(timezone.utc).strftime(prefix + "_%Y%m%dT%H%M%S%fZ")
     out.mkdir(parents=True)
     frame.to_csv(out / "predictions.csv", index=False)

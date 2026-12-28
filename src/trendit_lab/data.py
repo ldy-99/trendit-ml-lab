@@ -1,5 +1,7 @@
 """정답과 입력을 분리하고, 저장된 피처의 계산 규칙을 검증한다."""
 
+from bisect import bisect_left, bisect_right, insort
+
 import numpy as np
 import pandas as pd
 
@@ -27,6 +29,24 @@ def validate_features(numeric, categorical):
             "Duplicate features")
     require(set(numeric) <= set(NUMERIC_FEATURES), "Unapproved numeric feature (possible leakage)")
     require(set(categorical) <= set(CATEGORICAL_FEATURES), "Unapproved categorical feature")
+
+
+def category_rank_percentile(events):
+    """같은 카테고리의 과거 진입 순위 중 현재보다 뒤인 비율에 동률의 절반을 더한다."""
+    result = pd.Series(0.5, index=events.index, dtype=float)
+    for _, group in events.groupby("category_group", observed=True):
+        history = []
+        for _, ranks in group.groupby("T0", sort=True).entry_rank:
+            # 순위 숫자가 작을수록 상위다. 이전 기록이 없으면 중립값 0.5를 유지한다.
+            if history:
+                for index, rank in ranks.items():
+                    better = bisect_left(history, rank)
+                    tied = bisect_right(history, rank) - better
+                    result.at[index] = 1 - (better + tied / 2) / len(history)
+            # 같은 시각의 이벤트끼리 서로의 백분위에 영향을 주지 않도록 한꺼번에 반영한다.
+            for rank in ranks:
+                insort(history, rank)
+    return result
 
 
 def prior_saturation(events):

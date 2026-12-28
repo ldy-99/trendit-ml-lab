@@ -22,6 +22,23 @@ from trendit_lab.model import build_models, positive_probability
 from trendit_lab.split import split_events
 
 
+def xgboost_params(seed):
+    # 모델 비교와 특성 제거 실험에서 같은 설정을 사용한다.
+    return dict(n_estimators=200, max_depth=4, learning_rate=0.05,
+                objective="binary:logistic", tree_method="hist",
+                device="cpu", n_jobs=1, random_state=seed)
+
+
+def xgboost_pipeline(config):
+    from xgboost import XGBClassifier
+
+    classifier = XGBClassifier(**config["xgboost"])
+    if not config["categorical_features"]:
+        # 순위 단독 실험이나 카테고리 제거 실험에는 수치 열만 남는다.
+        return make_pipeline(StandardScaler(), classifier)
+    return build_models(config)["logistic"].set_params(model=classifier)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--challenger", choices=("logistic", "xgboost", "mlp"), default="logistic",
@@ -53,11 +70,7 @@ def main():
     if rank_experiment:
         names = ("xgboost",)
     if args.challenger in ("xgboost", "mlp"):
-        from xgboost import XGBClassifier
-        # 분기 점수를 보기 전에 정한 설정이다. 평가 분기를 보며 트리 수를 고르지 않는다.
-        config["xgboost"] = dict(n_estimators=200, max_depth=4, learning_rate=0.05,
-                                 objective="binary:logistic", tree_method="hist",
-                                 device="cpu", n_jobs=1, random_state=config["seed"])
+        config["xgboost"] = xgboost_params(config["seed"])
     if args.challenger == "mlp":
         names = ("random_forest", "xgboost", "mlp")
         config["mlp"] = dict(hidden_layer_sizes=(64, 32), activation="relu", solver="adam",
@@ -72,14 +85,9 @@ def main():
         pred = valid[KEY + ["T0", TARGET]].copy()
         pred["quarter"] = str(quarter)
         pred["training_rows"] = len(train)
-        if args.entry_rank_only:
-            # 순위 하나만 있으므로 전체 모델의 수치 열과 같은 표준화만 학습한다.
-            models = {"xgboost": make_pipeline(StandardScaler(), XGBClassifier(**config["xgboost"]))}
-        else:
-            models = build_models(config)
-            if args.challenger in ("xgboost", "mlp"):
-                # 전처리 규칙은 공유하고 마지막 분류기만 교체한다.
-                models["xgboost"] = models.pop("logistic").set_params(model=XGBClassifier(**config["xgboost"]))
+        models = {} if rank_experiment else build_models(config)
+        if "xgboost" in names:
+            models["xgboost"] = xgboost_pipeline(config)
         if args.challenger == "mlp":
             # 평가 분기의 정답으로 학습 횟수를 고르지 않도록 40회로 미리 고정한다.
             prep = clone(models["random_forest"].named_steps["preprocess"])
